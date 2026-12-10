@@ -1,0 +1,22 @@
+{
+  "name": "ai-riage-engin",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "bullmq": "^6.7.13",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "ioredis": "^6.1.1",
+    "mongoose": "^9.13.4",
+    "mysql2": "^3.26.6"
+  }
+}
