@@ -4,6 +4,9 @@ const { connectMongo, mysqlPool } = require('./config/db');
 const { docQueue } = require('./queues/docQueue');
 const { generateTriageResponse } = require('./config/gemini');
 
+const { authAndQuotaCheck } = require('./middleware/authQuota');
+const { recordUsage } = require('./services/auditService');
+
 const app = express();
 app.use(express.json());
 
@@ -13,25 +16,58 @@ app.get('/health', async (req, res) => {
   res.json({ status: 'healthy', mysql: rows[0].ok === 1 });
 });
 
-// Async document ingestion endpoint
-app.post('/api/v1/documents', async (req, res) => {
-  const { tenantId = 'tenant_demo', text } = req.body;
+
+app.post('/api/v1/documents', authAndQuotaCheck, async (req, res) => {
+  const { text } = req.body;
   if (!text) return res.status(400).json({ error: 'text is required' });
 
-  const job = await docQueue.add('embed-doc', { tenantId, text }, {
-    attempts: 3,
-    backoff: { type: 'exponential', delay: 2000 },
+  const job = await docQueue.add(
+    'embed-doc',
+    { tenantId: req.tenant.tenant_id, text },
+    { attempts: 3, backoff: { type: 'exponential', delay: 2000 } }
+  );
+
+  res.status(202).json({
+    message: 'Queued for embedding',
+    tenantId: req.tenant.tenant_id,
+    jobId: job.id,
   });
-
-  res.status(202).json({ message: 'Queued for embedding', jobId: job.id });
 });
 
-// Quick test endpoint for Gemini generation
-app.post('/api/v1/test-chat', async (req, res) => {
+
+app.post('/api/v1/test-chat', authAndQuotaCheck, async (req, res) => {
   const { prompt, context = [] } = req.body;
-  const result = await generateTriageResponse(prompt, context);
-  res.json(result);
+  if (!prompt) return res.status(400).json({ error: 'prompt is required' });
+
+  const start = Date.now();
+  try {
+    const result = await generateTriageResponse(prompt, context);
+    const latencyMs = Date.now() - start;
+
+    await recordUsage({
+      tenantId: req.tenant.tenant_id,
+      endpoint: '/api/v1/test-chat',
+      model: 'gemini-3.5-flash-lite',
+      promptTokens: result.usage?.promptTokenCount || 0,
+      completionTokens: result.usage?.candidatesTokenCount || 0,
+      latencyMs,
+      status: 'success',
+    });
+
+    res.json({ ...result, latencyMs });
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+    await recordUsage({
+      tenantId: req.tenant.tenant_id,
+      endpoint: '/api/v1/test-chat',
+      model: 'gemini-3.5-flash-lite',
+      latencyMs,
+      status: 'failed',
+    });
+    res.status(502).json({ error: 'LLM generation failed', details: err.message });
+  }
 });
+
 
 const PORT = process.env.PORT || 3000;
 connectMongo().then(() => {
