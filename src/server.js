@@ -18,17 +18,17 @@ app.get('/health', async (req, res) => {
 
 
 app.post('/api/v1/documents', authAndQuotaCheck, async (req, res) => {
-  const { text } = req.body;
+  const { title = 'Support Policy', text } = req.body;
   if (!text) return res.status(400).json({ error: 'text is required' });
 
   const job = await docQueue.add(
     'embed-doc',
-    { tenantId: req.tenant.tenant_id, text },
+    { tenantId: req.tenant.tenant_id, title, text },
     { attempts: 3, backoff: { type: 'exponential', delay: 2000 } }
   );
 
   res.status(202).json({
-    message: 'Queued for embedding',
+    message: 'Document queued for chunking and embedding',
     tenantId: req.tenant.tenant_id,
     jobId: job.id,
   });
