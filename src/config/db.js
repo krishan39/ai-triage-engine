@@ -9,6 +9,7 @@ const mysqlPool = mysql.createPool({
   password: process.env.MYSQL_PASSWORD,
   database: process.env.MYSQL_DATABASE,
   waitForConnections: true,
+  allowPublicKeyRetrieval:true,
   connectionLimit: 10,
 });
 

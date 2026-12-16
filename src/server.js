@@ -6,6 +6,7 @@ const { generateTriageResponse } = require('./config/gemini');
 
 const { authAndQuotaCheck } = require('./middleware/authQuota');
 const { recordUsage } = require('./services/auditService');
+const { searchTenantDocuments } = require('./services/vectorSearchService');
 
 const app = express();
 app.use(express.json());
@@ -65,6 +66,59 @@ app.post('/api/v1/test-chat', authAndQuotaCheck, async (req, res) => {
       status: 'failed',
     });
     res.status(502).json({ error: 'LLM generation failed', details: err.message });
+  }
+});
+
+// Full RAG Support Triage Endpoint (Days 5 & 6)
+app.post('/api/v1/query', authAndQuotaCheck, async (req, res) => {
+  const { query, topK = 3 } = req.body;
+  if (!query) return res.status(400).json({ error: 'query is required' });
+
+  const start = Date.now();
+  const tenantId = req.tenant.tenant_id;
+
+  try {
+    // 1. Retrieve top matching chunks strictly for this tenant
+    const matches = await searchTenantDocuments({ tenantId, query, topK });
+
+    // 2. Generate structured triage response grounded in retrieved chunks
+    const result = await generateTriageResponse(query, matches);
+    const latencyMs = Date.now() - start;
+
+    // 3. Record token usage & latency in MySQL
+    await recordUsage({
+      tenantId,
+      endpoint: '/api/v1/query',
+      model: 'gemini-3.5-flash-lite',
+      promptTokens: result.usage?.promptTokenCount || 0,
+      completionTokens: result.usage?.candidatesTokenCount || 0,
+      latencyMs,
+      status: 'success',
+    });
+
+    res.json({
+      tenantId,
+      query,
+      triage: result.triage,
+      sources: matches.map((m) => ({
+        title: m.sourceTitle,
+        chunkIndex: m.chunkIndex,
+        similarityScore: Number(m.score.toFixed(4)),
+        excerpt: m.text,
+      })),
+      usage: result.usage,
+      latencyMs,
+    });
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+    await recordUsage({
+      tenantId,
+      endpoint: '/api/v1/query',
+      model: 'gemini-3.5-flash-lite',
+      latencyMs,
+      status: 'failed',
+    });
+    res.status(502).json({ error: 'Triage query failed', details: err.message });
   }
 });
 
